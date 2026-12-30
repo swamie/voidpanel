@@ -18,13 +18,6 @@ import net.minecraft.server.players.NameAndId;
 public final class Perms {
 	private Perms() {}
 
-	/** Command requirement: console / command blocks always pass. */
-	public static boolean check(CommandSourceStack source, Perm perm) {
-		ServerPlayer player = source.getPlayer();
-		if (player == null) return true;
-		return has(player, perm);
-	}
-
 	/**
 	 * Command requirement that passes when the player has any of the given permissions.
 	 * Console / command blocks always pass. The game only accepts requirements built this way.
