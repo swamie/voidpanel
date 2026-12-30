@@ -1,11 +1,11 @@
 # VoidPanel
 
-An Essentials-style server mod for Minecraft 26.3 (Fabric). Everything runs on the server, so vanilla clients can join without installing anything. Menus are chest GUIs, feedback goes to clickable chat and the action bar.
+An Essentials-style server mod for Minecraft 26.4.1 (Fabric). Everything runs on the server, so vanilla clients can join without installing anything. Menus are chest GUIs, feedback goes to clickable chat and the action bar.
 
 ## Install
 
-1. Fabric Loader 0.19.5+ and Java 25 on the server.
-2. Put the VoidPanel jar and [Fabric API](https://modrinth.com/mod/fabric-api) (0.161.0+26.3 or newer) in `mods/`.
+1. Fabric Loader 0.20.1+ and Java 25 on the server.
+2. Put the VoidPanel jar and [Fabric API](https://modrinth.com/mod/fabric-api) (0.170.1+26.4.1 or newer) in `mods/`.
 3. Start the server. Settings are written to `config/voidpanel.json`; player data lives in `<world>/voidpanel/data.json`.
 
 Open the main menu with `/voidpanel` (or `/vp`).

@@ -6,6 +6,9 @@ import com.voidpanel.data.PlayerData;
 import com.voidpanel.feature.Ranks;
 import com.voidpanel.util.Text;
 import java.util.UUID;
+import java.util.function.Predicate;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -20,6 +23,18 @@ public final class Perms {
 		ServerPlayer player = source.getPlayer();
 		if (player == null) return true;
 		return has(player, perm);
+	}
+
+	/**
+	 * Command requirement that passes when the player has any of the given permissions.
+	 * Console / command blocks always pass. The game only accepts requirements built this way.
+	 */
+	public static Predicate<CommandSourceStack> require(Perm... perms) {
+		return PermissionPredicates.custom(ctx -> {
+			if (!(ctx.get(PermissionContext.ENTITY) instanceof ServerPlayer player)) return true;
+			for (Perm perm : perms) if (has(player, perm)) return true;
+			return false;
+		}, true);
 	}
 
 	public static boolean has(ServerPlayer player, Perm perm) {

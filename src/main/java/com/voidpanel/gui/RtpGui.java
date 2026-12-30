@@ -217,7 +217,7 @@ public final class RtpGui extends Gui {
 		for (int tries = 0; tries < 80 && found.size() < 3; tries++) {
 			int x = cfg.rtpCenterX + random.nextInt(range * 2 + 1) - range;
 			int z = cfg.rtpCenterZ + random.nextInt(range * 2 + 1) - range;
-			Holder<Biome> biome = level.getUncachedNoiseBiome(x >> 2, 64 >> 2, z >> 2);
+			Holder<Biome> biome = level.getUncachedBiome(x, 64, z);
 			if (cfg.rtpAvoidWater && (biome.is(BiomeTags.IS_OCEAN) || biome.is(BiomeTags.IS_DEEP_OCEAN) || biome.is(BiomeTags.IS_RIVER))) continue;
 			found.add(new Candidate(x, z, biome));
 		}

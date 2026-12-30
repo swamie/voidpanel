@@ -4,7 +4,6 @@ import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -61,7 +60,9 @@ import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.StringArgument;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -72,42 +73,51 @@ public final class Cmds {
 		void run(ServerPlayer player, CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException;
 	}
 
-	private static final SuggestionProvider<CommandSourceStack> ONLINE = (ctx, b) -> {
-		ServerPlayer viewer = ctx.getSource().getPlayer();
-		return SharedSuggestionProvider.suggest(ctx.getSource().getServer().getPlayerList().getPlayers().stream()
+	/** The player asking for suggestions, or null for console and other sources. */
+	private static ServerPlayer asker(CommandContext<? extends SuggestionContext> ctx) {
+		return ctx.getSource().entity() instanceof ServerPlayer p ? p : null;
+	}
+
+	// Custom providers must be wrapped: the command tree sent to clients rejects bare lambdas.
+	private static final SuggestionProvider<CommandSourceStack> ONLINE = SuggestionProviders.serverOnly((server, ctx, b) -> {
+		ServerPlayer viewer = asker(ctx);
+		return SuggestionContext.suggest(server.getPlayerList().getPlayers().stream()
 			.filter(p -> viewer == null || Vanish.canSee(viewer, p)).map(p -> p.getGameProfile().name()), b);
-	};
+	});
 
-	private static final SuggestionProvider<CommandSourceStack> WARPS = (ctx, b) ->
-		SharedSuggestionProvider.suggest(DataStore.root().warps.values().stream().map(w -> w.name), b);
+	private static final SuggestionProvider<CommandSourceStack> WARPS = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(DataStore.root().warps.values().stream().map(w -> w.name), b));
 
-	private static final SuggestionProvider<CommandSourceStack> RANKS = (ctx, b) ->
-		SharedSuggestionProvider.suggest(DataStore.root().ranks.keySet(), b);
+	private static final SuggestionProvider<CommandSourceStack> RANKS = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(DataStore.root().ranks.keySet(), b));
 
-	private static final SuggestionProvider<CommandSourceStack> TAGS = (ctx, b) ->
-		SharedSuggestionProvider.suggest(DataStore.root().tags.keySet(), b);
+	private static final SuggestionProvider<CommandSourceStack> TAGS = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(DataStore.root().tags.keySet(), b));
 
-	private static final SuggestionProvider<CommandSourceStack> DURATIONS = (ctx, b) ->
-		SharedSuggestionProvider.suggest(new String[] {"30m", "1h", "6h", "1d", "3d", "7d", "30d", "perm"}, b);
+	private static final SuggestionProvider<CommandSourceStack> DURATIONS = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(new String[] {"30m", "1h", "6h", "1d", "3d", "7d", "30d", "perm"}, b));
 
-	private static final SuggestionProvider<CommandSourceStack> HOMES = (ctx, b) -> {
-		ServerPlayer p = ctx.getSource().getPlayer();
+	private static final SuggestionProvider<CommandSourceStack> OFF = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(new String[] {"off"}, b));
+
+	private static final SuggestionProvider<CommandSourceStack> HOMES = SuggestionProviders.serverOnly((server, ctx, b) -> {
+		ServerPlayer p = asker(ctx);
 		if (p == null) return b.buildFuture();
-		return SharedSuggestionProvider.suggest(DataStore.get(p.getUUID()).homes.values().stream().map(h -> h.name), b);
-	};
+		return SuggestionContext.suggest(DataStore.get(p.getUUID()).homes.values().stream().map(h -> h.name), b);
+	});
 
-	private static final SuggestionProvider<CommandSourceStack> TPA_FROM = (ctx, b) -> {
-		ServerPlayer p = ctx.getSource().getPlayer();
+	private static final SuggestionProvider<CommandSourceStack> TPA_FROM = SuggestionProviders.serverOnly((server, ctx, b) -> {
+		ServerPlayer p = asker(ctx);
 		if (p == null) return b.buildFuture();
-		return SharedSuggestionProvider.suggest(Tpa.pendingNames(p), b);
-	};
+		return SuggestionContext.suggest(Tpa.pendingNames(p), b);
+	});
 
-	private static final SuggestionProvider<CommandSourceStack> BANNED = (ctx, b) ->
-		SharedSuggestionProvider.suggest(Moderation.bans(ctx.getSource().getServer()).stream()
-			.filter(e -> e.getUser() != null).map(e -> e.getUser().name()), b);
+	private static final SuggestionProvider<CommandSourceStack> BANNED = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(Moderation.bans(server).stream()
+			.filter(e -> e.getUser() != null).map(e -> e.getUser().name()), b));
 
-	private static final SuggestionProvider<CommandSourceStack> BLACKLISTED = (ctx, b) ->
-		SharedSuggestionProvider.suggest(Moderation.ipBans(ctx.getSource().getServer()).stream().map(e -> e.getUser()), b);
+	private static final SuggestionProvider<CommandSourceStack> BLACKLISTED = SuggestionProviders.serverOnly((server, ctx, b) ->
+		SuggestionContext.suggest(Moderation.ipBans(server).stream().map(e -> e.getUser()), b));
 
 	/** Wraps a player-only action so console gets a clear error. */
 	private static int player(CommandContext<CommandSourceStack> ctx, PlayerAction action) throws CommandSyntaxException {
@@ -117,7 +127,7 @@ public final class Cmds {
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> cmd(String name, Perm perm) {
-		return literal(name).requires(s -> Perms.check(s, perm));
+		return literal(name).requires(Perms.require(perm));
 	}
 
 	private static Consumer<String> reply(CommandSourceStack source) {
@@ -128,12 +138,12 @@ public final class Cmds {
 		// ---------------------------------------------------------------- panel
 		var panel = d.register(cmd("voidpanel", Perm.PANEL)
 			.executes(c -> player(c, (p, x) -> new MainGui(p).open()))
-			.then(literal("reload").requires(s -> Perms.check(s, Perm.CHAT_ADMIN) || Perms.check(s, Perm.PERMISSIONS)).executes(c -> {
+			.then(literal("reload").requires(Perms.require(Perm.CHAT_ADMIN, Perm.PERMISSIONS)).executes(c -> {
 				Config.load();
 				c.getSource().sendSuccess(() -> Msg.prefixed(Text.of("&aConfig reloaded.")), true);
 				return 1;
 			}))
-			.then(literal("chat").requires(s -> Perms.check(s, Perm.CHAT_ADMIN)).executes(c -> player(c, (p, x) -> new ChatFormatGui(p).open())))
+			.then(literal("chat").requires(Perms.require(Perm.CHAT_ADMIN)).executes(c -> player(c, (p, x) -> new ChatFormatGui(p).open())))
 			.then(literal("cancel").executes(c -> player(c, (p, x) -> {
 				if (ChatPrompts.cancel(p)) Msg.info(p, "Cancelled.");
 			}))));
@@ -146,23 +156,23 @@ public final class Cmds {
 		// ---------------------------------------------------------------- homes
 		d.register(cmd("sethome", Perm.SETHOME)
 			.executes(c -> player(c, (p, x) -> Homes.set(p, "home")))
-			.then(argument("name", StringArgumentType.word()).executes(c -> player(c, (p, x) ->
-				Homes.set(p, StringArgumentType.getString(x, "name"))))));
+			.then(argument("name", StringArgument.word()).executes(c -> player(c, (p, x) ->
+				Homes.set(p, StringArgument.getString(x, "name"))))));
 
 		d.register(cmd("homes", Perm.HOMES).executes(c -> player(c, (p, x) -> new HomesGui(p).open())));
 
 		d.register(cmd("home", Perm.HOME)
 			.executes(c -> player(c, (p, x) -> homeDefault(p)))
-			.then(argument("name", StringArgumentType.word()).suggests(HOMES).executes(c -> player(c, (p, x) -> {
-				String name = StringArgumentType.getString(x, "name");
+			.then(argument("name", StringArgument.word()).suggests(HOMES).executes(c -> player(c, (p, x) -> {
+				String name = StringArgument.getString(x, "name");
 				Home home = Homes.find(DataStore.get(p.getUUID()), name);
 				if (home == null) Msg.err(p, "You don't have a home called &f" + name + "&c.");
 				else Homes.go(p, home);
 			}))));
 
 		d.register(cmd("delhome", Perm.HOMES)
-			.then(argument("name", StringArgumentType.word()).suggests(HOMES).executes(c -> player(c, (p, x) -> {
-				String name = StringArgumentType.getString(x, "name");
+			.then(argument("name", StringArgument.word()).suggests(HOMES).executes(c -> player(c, (p, x) -> {
+				String name = StringArgument.getString(x, "name");
 				Home home = Homes.find(DataStore.get(p.getUUID()), name);
 				if (home == null) Msg.err(p, "You don't have a home called &f" + name + "&c.");
 				else Homes.delete(p, home);
@@ -170,20 +180,20 @@ public final class Cmds {
 
 		// ---------------------------------------------------------------- teleport requests
 		d.register(cmd("tpa", Perm.TPA)
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
 				ServerPlayer target = online(x, "player");
 				if (target != null) Tpa.request(p, target);
 			}))));
 		d.register(cmd("tpaccept", Perm.TPACCEPT)
 			.executes(c -> player(c, (p, x) -> Tpa.accept(p, null)))
-			.then(argument("player", StringArgumentType.word()).suggests(TPA_FROM).executes(c -> player(c, (p, x) ->
-				Tpa.accept(p, StringArgumentType.getString(x, "player"))))));
+			.then(argument("player", StringArgument.word()).suggests(TPA_FROM).executes(c -> player(c, (p, x) ->
+				Tpa.accept(p, StringArgument.getString(x, "player"))))));
 		d.register(cmd("tpdeny", Perm.TPDENY)
 			.executes(c -> player(c, (p, x) -> Tpa.deny(p, null)))
-			.then(argument("player", StringArgumentType.word()).suggests(TPA_FROM).executes(c -> player(c, (p, x) ->
-				Tpa.deny(p, StringArgumentType.getString(x, "player"))))));
+			.then(argument("player", StringArgument.word()).suggests(TPA_FROM).executes(c -> player(c, (p, x) ->
+				Tpa.deny(p, StringArgument.getString(x, "player"))))));
 		d.register(cmd("tpacancel", Perm.TPA)
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
 				ServerPlayer target = online(x, "player");
 				if (target != null) Tpa.cancel(p, target);
 			}))));
@@ -200,31 +210,31 @@ public final class Cmds {
 
 		// greedyString, because word() rejects the & and # used by colour codes.
 		d.register(cmd("nick", Perm.NICK)
-			.then(argument("nickname", StringArgumentType.greedyString())
-				.suggests((c, b) -> SharedSuggestionProvider.suggest(new String[] {"off"}, b))
-				.executes(c -> player(c, (p, x) -> Chat.setNick(p, p, StringArgumentType.getString(x, "nickname").trim())))));
+			.then(argument("nickname", StringArgument.greedyString())
+				.suggests(OFF)
+				.executes(c -> player(c, (p, x) -> Chat.setNick(p, p, StringArgument.getString(x, "nickname").trim())))));
 		d.register(cmd("setnick", Perm.NICK_OTHERS)
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE)
-				.then(argument("nickname", StringArgumentType.greedyString()).executes(c -> player(c, (p, x) -> {
+			.then(argument("player", StringArgument.word()).suggests(ONLINE)
+				.then(argument("nickname", StringArgument.greedyString()).executes(c -> player(c, (p, x) -> {
 					ServerPlayer target = online(x, "player");
-					if (target != null) Chat.setNick(p, target, StringArgumentType.getString(x, "nickname").trim());
+					if (target != null) Chat.setNick(p, target, StringArgument.getString(x, "nickname").trim());
 				})))));
 
 		// ---------------------------------------------------------------- private messages
 		for (String vanilla : new String[] {"msg", "tell", "w"}) removeRoot(d, vanilla);
 		var msg = d.register(cmd("msg", Perm.MSG)
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE)
-				.then(argument("message", StringArgumentType.greedyString()).executes(c -> {
+			.then(argument("player", StringArgument.word()).suggests(ONLINE)
+				.then(argument("message", StringArgument.greedyString()).executes(c -> {
 					ServerPlayer target = online(c, "player");
-					if (target != null) Messages.send(c.getSource(), target, StringArgumentType.getString(c, "message"));
+					if (target != null) Messages.send(c.getSource(), target, StringArgument.getString(c, "message"));
 					return 1;
 				}))));
 		for (String alias : new String[] {"tell", "w", "whisper", "m", "pm"}) {
 			d.register(cmd(alias, Perm.MSG).redirect(msg));
 		}
 		var reply = d.register(cmd("r", Perm.MSG)
-			.then(argument("message", StringArgumentType.greedyString()).executes(c -> player(c, (p, x) ->
-				Messages.reply(p, StringArgumentType.getString(x, "message"), x.getSource())))));
+			.then(argument("message", StringArgument.greedyString()).executes(c -> player(c, (p, x) ->
+				Messages.reply(p, StringArgument.getString(x, "message"), x.getSource())))));
 		d.register(cmd("reply", Perm.MSG).redirect(reply));
 		d.register(cmd("socialspy", Perm.SOCIALSPY).executes(c -> player(c, (p, x) -> Messages.toggleSpy(p))));
 
@@ -234,9 +244,9 @@ public final class Cmds {
 			.then(literal("toggle").executes(c -> player(c, (p, x) -> Emotes.toggle(p)))));
 		d.register(cmd("pets", Perm.PETS)
 			.executes(c -> player(c, (p, x) -> new PetsGui(p, p.getUUID(), p.getGameProfile().name()).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).requires(s -> Perms.check(s, Perm.PETS_OTHERS))
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).requires(Perms.require(Perm.PETS_OTHERS))
 				.executes(c -> player(c, (p, x) -> {
-					String name = StringArgumentType.getString(x, "player");
+					String name = StringArgument.getString(x, "player");
 					Moderation.resolve(p.level().getServer(), name, result -> {
 						if (result.isEmpty()) Msg.err(p, "No player called &f" + name + "&c.");
 						else new PetsGui(p, result.get().id(), result.get().name()).open();
@@ -246,7 +256,7 @@ public final class Cmds {
 
 		// ---------------------------------------------------------------- whitelist
 		// Adds "panel" to vanilla's /whitelist (which already needs op level 3).
-		d.register(literal("whitelist").then(literal("panel").requires(s -> Perms.check(s, Perm.WHITELIST))
+		d.register(literal("whitelist").then(literal("panel").requires(Perms.require(Perm.WHITELIST))
 			.executes(c -> player(c, (p, x) -> new WhitelistGui(p).open()))));
 		// Same panel, for non-ops who were given the permission.
 		d.register(cmd("wlpanel", Perm.WHITELIST).executes(c -> player(c, (p, x) -> new WhitelistGui(p).open())));
@@ -255,13 +265,13 @@ public final class Cmds {
 		removeRoot(d, "ban");
 		d.register(cmd("ban", Perm.BAN)
 			.executes(c -> player(c, (p, x) -> new BansGui(p, false).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE)
+			.then(argument("player", StringArgument.word()).suggests(ONLINE)
 				.executes(c -> ban(c, null))
-				.then(argument("reason", StringArgumentType.greedyString()).executes(c -> ban(c, StringArgumentType.getString(c, "reason"))))));
+				.then(argument("reason", StringArgument.greedyString()).executes(c -> ban(c, StringArgument.getString(c, "reason"))))));
 		d.register(cmd("unban", Perm.BAN)
-			.then(argument("player", StringArgumentType.word()).suggests(BANNED).executes(c -> {
+			.then(argument("player", StringArgument.word()).suggests(BANNED).executes(c -> {
 				CommandSourceStack src = c.getSource();
-				String name = StringArgumentType.getString(c, "player");
+				String name = StringArgument.getString(c, "player");
 				var entry = Moderation.bans(src.getServer()).stream()
 					.filter(e -> e.getUser() != null && e.getUser().name().equalsIgnoreCase(name)).findFirst();
 				if (entry.isEmpty()) {
@@ -275,13 +285,13 @@ public final class Cmds {
 
 		d.register(cmd("blacklist", Perm.BLACKLIST)
 			.executes(c -> player(c, (p, x) -> new BansGui(p, true).open()))
-			.then(argument("target", StringArgumentType.word()).suggests(ONLINE)
+			.then(argument("target", StringArgument.word()).suggests(ONLINE)
 				.executes(c -> blacklist(c, null))
-				.then(argument("reason", StringArgumentType.greedyString()).executes(c -> blacklist(c, StringArgumentType.getString(c, "reason"))))));
+				.then(argument("reason", StringArgument.greedyString()).executes(c -> blacklist(c, StringArgument.getString(c, "reason"))))));
 		d.register(cmd("unblacklist", Perm.BLACKLIST)
-			.then(argument("target", StringArgumentType.word()).suggests(BLACKLISTED).executes(c -> {
+			.then(argument("target", StringArgument.word()).suggests(BLACKLISTED).executes(c -> {
 				CommandSourceStack src = c.getSource();
-				String target = StringArgumentType.getString(c, "target");
+				String target = StringArgument.getString(c, "target");
 				var ip = Moderation.ipOf(src.getServer(), target);
 				if (ip.isEmpty() || !Moderation.unblacklist(src.getServer(), ip.get())) {
 					src.sendFailure(Msg.prefixed(Text.of("&cThat isn't blacklisted.")));
@@ -296,8 +306,8 @@ public final class Cmds {
 		// ---------------------------------------------------------------- permissions
 		d.register(cmd("permissions", Perm.PERMISSIONS)
 			.executes(c -> player(c, (p, x) -> new PermissionsGui(p).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
-				String name = StringArgumentType.getString(x, "player");
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
+				String name = StringArgument.getString(x, "player");
 				Moderation.resolve(p.level().getServer(), name, result -> {
 					if (result.isEmpty()) Msg.err(p, "No Minecraft account called &f" + name + "&c.");
 					else new PermissionEditorGui(p, result.get()).open();
@@ -307,7 +317,7 @@ public final class Cmds {
 
 	/** Resolve a (maybe offline) player name, then run the action on the server thread. */
 	private static int withProfile(CommandContext<CommandSourceStack> c, String arg, Consumer<net.minecraft.server.players.NameAndId> action) {
-		String name = StringArgumentType.getString(c, arg);
+		String name = StringArgument.getString(c, arg);
 		CommandSourceStack src = c.getSource();
 		Moderation.resolve(src.getServer(), name, r -> {
 			if (r.isEmpty()) src.sendFailure(Msg.prefixed(Text.of("&cNo player called " + name + ".")));
@@ -325,28 +335,28 @@ public final class Cmds {
 		d.register(cmd("warps", Perm.WARP).executes(c -> player(c, (p, x) -> new WarpsGui(p).open())));
 		d.register(cmd("warp", Perm.WARP)
 			.executes(c -> player(c, (p, x) -> new WarpsGui(p).open()))
-			.then(argument("name", StringArgumentType.word()).suggests(WARPS).executes(c -> player(c, (p, x) -> {
-				var w = Warps.get(StringArgumentType.getString(x, "name"));
+			.then(argument("name", StringArgument.word()).suggests(WARPS).executes(c -> player(c, (p, x) -> {
+				var w = Warps.get(StringArgument.getString(x, "name"));
 				if (w == null) Msg.err(p, "There's no warp called that.");
 				else Warps.go(p, w);
 			}))));
-		d.register(cmd("setwarp", Perm.SETWARP).then(argument("name", StringArgumentType.word()).executes(c -> player(c, (p, x) ->
-			Warps.set(p, StringArgumentType.getString(x, "name"))))));
-		d.register(cmd("delwarp", Perm.SETWARP).then(argument("name", StringArgumentType.word()).suggests(WARPS).executes(c -> player(c, (p, x) -> {
-			var w = Warps.get(StringArgumentType.getString(x, "name"));
+		d.register(cmd("setwarp", Perm.SETWARP).then(argument("name", StringArgument.word()).executes(c -> player(c, (p, x) ->
+			Warps.set(p, StringArgument.getString(x, "name"))))));
+		d.register(cmd("delwarp", Perm.SETWARP).then(argument("name", StringArgument.word()).suggests(WARPS).executes(c -> player(c, (p, x) -> {
+			var w = Warps.get(StringArgument.getString(x, "name"));
 			if (w == null) Msg.err(p, "There's no warp called that.");
 			else Warps.delete(p, w);
 		}))));
 
 		// ---------------------------------------------------------------- tpahere, afk, graves, ignore
-		d.register(cmd("tpahere", Perm.TPAHERE).then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
+		d.register(cmd("tpahere", Perm.TPAHERE).then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) -> {
 			ServerPlayer target = online(x, "player");
 			if (target != null) Tpa.request(p, target, true);
 		}))));
 		d.register(cmd("afk", Perm.AFK).executes(c -> player(c, (p, x) -> Afk.toggle(p))));
 		d.register(cmd("graves", Perm.GRAVES).executes(c -> player(c, (p, x) -> new GravesGui(p).open()))
 			.then(literal("toggle").executes(c -> player(c, (p, x) -> com.voidpanel.feature.Graves.togglePersonal(p))))
-			.then(literal("server").requires(s -> Perms.check(s, Perm.GRAVES_TOGGLE)).executes(c -> {
+			.then(literal("server").requires(Perms.require(Perm.GRAVES_TOGGLE)).executes(c -> {
 				com.voidpanel.config.Config.get().gravesEnabled = !com.voidpanel.config.Config.get().gravesEnabled;
 				com.voidpanel.config.Config.save();
 				reply(c.getSource()).accept("&aGraves are now " + (com.voidpanel.config.Config.get().gravesEnabled ? "ON" : "&cOFF") + " &afor the server.");
@@ -354,15 +364,15 @@ public final class Cmds {
 			})));
 		d.register(cmd("ignore", Perm.IGNORE)
 			.executes(c -> player(c, (p, x) -> new IgnoreGui(p).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 				withProfile(x, "player", who -> Ignore.toggle(p, who))))));
 
 		// ---------------------------------------------------------------- tags
 		// Not "/tag": vanilla already has that for entity tags.
 		d.register(cmd("tags", Perm.TAGS).executes(c -> player(c, (p, x) -> new TagsGui(p).open()))
-			.then(literal("give").requires(src -> Perms.check(src, Perm.TAGS_ADMIN)).then(argument("player", StringArgumentType.word()).suggests(ONLINE).then(argument("tag", StringArgumentType.word()).suggests(TAGS)
+			.then(literal("give").requires(Perms.require(Perm.TAGS_ADMIN)).then(argument("player", StringArgument.word()).suggests(ONLINE).then(argument("tag", StringArgument.word()).suggests(TAGS)
 				.executes(c -> withProfile(c, "player", who -> {
-					String tag = StringArgumentType.getString(c, "tag").toLowerCase();
+					String tag = StringArgument.getString(c, "tag").toLowerCase();
 					if (!DataStore.root().tags.containsKey(tag)) {
 						c.getSource().sendFailure(Msg.prefixed(Text.of("&cNo tag called " + tag + ".")));
 						return;
@@ -376,9 +386,9 @@ public final class Cmds {
 					if (online != null) online.sendSystemMessage(Msg.prefixed(Text.of("&aYou unlocked the ").append(Text.of(DataStore.root().tags.get(tag).display))
 						.append(Text.of(" &atag! ")).append(Msg.button("&e[Equip]", "/tags", "&7Open /tags"))));
 				})))))
-			.then(literal("take").requires(src -> Perms.check(src, Perm.TAGS_ADMIN)).then(argument("player", StringArgumentType.word()).suggests(ONLINE).then(argument("tag", StringArgumentType.word()).suggests(TAGS)
+			.then(literal("take").requires(Perms.require(Perm.TAGS_ADMIN)).then(argument("player", StringArgument.word()).suggests(ONLINE).then(argument("tag", StringArgument.word()).suggests(TAGS)
 				.executes(c -> withProfile(c, "player", who -> {
-					String tag = StringArgumentType.getString(c, "tag").toLowerCase();
+					String tag = StringArgument.getString(c, "tag").toLowerCase();
 					var data = DataStore.get(who.id());
 					data.unlockedTags.remove(tag);
 					if (tag.equals(data.tag)) data.tag = null;
@@ -391,60 +401,60 @@ public final class Cmds {
 		d.register(cmd("players", Perm.PROFILE).executes(c -> player(c, (p, x) -> new PlayersGui(p, false).open())));
 		d.register(cmd("profile", Perm.PROFILE)
 			.executes(c -> player(c, (p, x) -> new ProfileGui(p, new net.minecraft.server.players.NameAndId(p.getGameProfile())).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 				withProfile(x, "player", who -> new ProfileGui(p, who).open())))));
 		d.register(cmd("top", Perm.TOP).executes(c -> player(c, (p, x) -> new TopGui(p).open())));
 
 		// ---------------------------------------------------------------- punishments
 		d.register(cmd("punish", Perm.PUNISH)
 			.executes(c -> player(c, (p, x) -> new PlayersGui(p, true).open()))
-			.then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+			.then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 				withProfile(x, "player", who -> new PunishGui(p, who).open())))));
-		d.register(cmd("history", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+		d.register(cmd("history", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 			withProfile(x, "player", who -> new HistoryGui(p, who).open())))));
-		d.register(cmd("mute", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE)
+		d.register(cmd("mute", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE)
 			.executes(c -> mute(c, "perm", "Muted by staff"))
-			.then(argument("duration", StringArgumentType.word()).suggests(DURATIONS)
-				.executes(c -> mute(c, StringArgumentType.getString(c, "duration"), "Muted by staff"))
-				.then(argument("reason", StringArgumentType.greedyString())
-					.executes(c -> mute(c, StringArgumentType.getString(c, "duration"), StringArgumentType.getString(c, "reason")))))));
-		d.register(cmd("unmute", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> withProfile(c, "player", who -> {
+			.then(argument("duration", StringArgument.word()).suggests(DURATIONS)
+				.executes(c -> mute(c, StringArgument.getString(c, "duration"), "Muted by staff"))
+				.then(argument("reason", StringArgument.greedyString())
+					.executes(c -> mute(c, StringArgument.getString(c, "duration"), StringArgument.getString(c, "reason")))))));
+		d.register(cmd("unmute", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> withProfile(c, "player", who -> {
 			if (Moderation.unmute(c.getSource().getServer(), who)) reply(c.getSource()).accept("&aUnmuted " + who.name() + ".");
 			else c.getSource().sendFailure(Msg.prefixed(Text.of("&c" + who.name() + " isn't muted.")));
 		}))));
-		d.register(cmd("tempban", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE)
-			.then(argument("duration", StringArgumentType.word()).suggests(DURATIONS)
+		d.register(cmd("tempban", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE)
+			.then(argument("duration", StringArgument.word()).suggests(DURATIONS)
 				.executes(c -> tempban(c, "Banned by staff"))
-				.then(argument("reason", StringArgumentType.greedyString()).executes(c -> tempban(c, StringArgumentType.getString(c, "reason")))))));
-		d.register(cmd("warn", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE)
-			.then(argument("reason", StringArgumentType.greedyString()).executes(c -> withProfile(c, "player", who ->
-				Moderation.warn(c.getSource().getServer(), by(c.getSource()), who, StringArgumentType.getString(c, "reason"), reply(c.getSource())))))));
+				.then(argument("reason", StringArgument.greedyString()).executes(c -> tempban(c, StringArgument.getString(c, "reason")))))));
+		d.register(cmd("warn", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE)
+			.then(argument("reason", StringArgument.greedyString()).executes(c -> withProfile(c, "player", who ->
+				Moderation.warn(c.getSource().getServer(), by(c.getSource()), who, StringArgument.getString(c, "reason"), reply(c.getSource())))))));
 		removeRoot(d, "kick");
-		d.register(cmd("kick", Perm.PUNISH).then(argument("player", StringArgumentType.word()).suggests(ONLINE)
+		d.register(cmd("kick", Perm.PUNISH).then(argument("player", StringArgument.word()).suggests(ONLINE)
 			.executes(c -> kick(c, "Kicked by staff"))
-			.then(argument("reason", StringArgumentType.greedyString()).executes(c -> kick(c, StringArgumentType.getString(c, "reason"))))));
+			.then(argument("reason", StringArgument.greedyString()).executes(c -> kick(c, StringArgument.getString(c, "reason"))))));
 
 		// ---------------------------------------------------------------- staff tools
-		d.register(cmd("invsee", Perm.INVSEE).then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+		d.register(cmd("invsee", Perm.INVSEE).then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 			withProfile(x, "player", who -> Invsee.openInventory(p, who))))));
-		d.register(cmd("endersee", Perm.ENDERSEE).then(argument("player", StringArgumentType.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
+		d.register(cmd("endersee", Perm.ENDERSEE).then(argument("player", StringArgument.word()).suggests(ONLINE).executes(c -> player(c, (p, x) ->
 			withProfile(x, "player", who -> Invsee.openEnder(p, who))))));
 		d.register(cmd("vanish", Perm.VANISH).executes(c -> player(c, (p, x) -> Vanish.toggle(p))));
 		d.register(cmd("v", Perm.VANISH).executes(c -> player(c, (p, x) -> Vanish.toggle(p))));
 		var sc = d.register(cmd("staffchat", Perm.STAFFCHAT)
 			.executes(c -> player(c, (p, x) -> StaffChat.toggle(p)))
-			.then(argument("message", StringArgumentType.greedyString()).executes(c -> player(c, (p, x) ->
-				StaffChat.send(p, StringArgumentType.getString(x, "message"))))));
+			.then(argument("message", StringArgument.greedyString()).executes(c -> player(c, (p, x) ->
+				StaffChat.send(p, StringArgument.getString(x, "message"))))));
 		d.register(cmd("sc", Perm.STAFFCHAT).executes(c -> player(c, (p, x) -> StaffChat.toggle(p))).redirect(sc));
 
 		// ---------------------------------------------------------------- ranks
 		d.register(cmd("ranks", Perm.RANKS).executes(c -> player(c, (p, x) -> new RanksGui(p).open())));
 		d.register(cmd("rank", Perm.RANKS)
 			.executes(c -> player(c, (p, x) -> new RanksGui(p).open()))
-			.then(literal("set").then(argument("player", StringArgumentType.word()).suggests(ONLINE).then(argument("rank", StringArgumentType.word()).suggests(RANKS)
+			.then(literal("set").then(argument("player", StringArgument.word()).suggests(ONLINE).then(argument("rank", StringArgument.word()).suggests(RANKS)
 				.executes(c -> setRank(c, "perm"))
-				.then(argument("duration", StringArgumentType.word()).suggests(DURATIONS)
-					.executes(c -> setRank(c, StringArgumentType.getString(c, "duration")))))))
+				.then(argument("duration", StringArgument.word()).suggests(DURATIONS)
+					.executes(c -> setRank(c, StringArgument.getString(c, "duration")))))))
 			.then(literal("list").executes(c -> {
 				for (var r : Ranks.sorted()) {
 					c.getSource().sendSuccess(() -> Msg.prefixed(Text.of(r.display + " &8(" + r.id + ", weight " + r.weight + ", " + Ranks.members(r) + " members)")), false);
@@ -454,7 +464,7 @@ public final class Cmds {
 	}
 
 	private static int setRank(CommandContext<CommandSourceStack> c, String duration) {
-		var rank = Ranks.get(StringArgumentType.getString(c, "rank"));
+		var rank = Ranks.get(StringArgument.getString(c, "rank"));
 		long millis = Moderation.parseDuration(duration);
 		if (rank == null || millis < 0) {
 			c.getSource().sendFailure(Msg.prefixed(Text.of(rank == null ? "&cNo rank called that." : "&cUse a duration like 1d, 7d, 30d or perm.")));
@@ -477,7 +487,7 @@ public final class Cmds {
 	}
 
 	private static int tempban(CommandContext<CommandSourceStack> c, String reason) {
-		long millis = Moderation.parseDuration(StringArgumentType.getString(c, "duration"));
+		long millis = Moderation.parseDuration(StringArgument.getString(c, "duration"));
 		if (millis < 0) {
 			c.getSource().sendFailure(Msg.prefixed(Text.of("&cUse a duration like 30m, 2h, 1d, 7d or perm.")));
 			return 0;
@@ -516,7 +526,7 @@ public final class Cmds {
 	}
 
 	private static ServerPlayer online(CommandContext<CommandSourceStack> ctx, String arg) {
-		String name = StringArgumentType.getString(ctx, arg);
+		String name = StringArgument.getString(ctx, arg);
 		ServerPlayer target = ctx.getSource().getServer().getPlayerList().getPlayerByName(name);
 		ServerPlayer viewer = ctx.getSource().getPlayer();
 		if (target != null && viewer != null && !Vanish.canSee(viewer, target)) target = null;
@@ -527,7 +537,7 @@ public final class Cmds {
 	private static int ban(CommandContext<CommandSourceStack> c, String reason) {
 		CommandSourceStack src = c.getSource();
 		MinecraftServer server = src.getServer();
-		String name = StringArgumentType.getString(c, "player");
+		String name = StringArgument.getString(c, "player");
 		String by = src.getTextName();
 		Moderation.resolve(server, name, result -> {
 			if (result.isEmpty()) {
@@ -546,7 +556,7 @@ public final class Cmds {
 	private static int blacklist(CommandContext<CommandSourceStack> c, String reason) {
 		CommandSourceStack src = c.getSource();
 		MinecraftServer server = src.getServer();
-		String target = StringArgumentType.getString(c, "target");
+		String target = StringArgument.getString(c, "target");
 		var ip = Moderation.ipOf(server, target);
 		if (ip.isEmpty()) {
 			src.sendFailure(Msg.prefixed(Text.of("&cNo IP known for " + target + ". They need to have joined at least once.")));
