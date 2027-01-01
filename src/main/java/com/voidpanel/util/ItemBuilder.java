@@ -37,7 +37,7 @@ public final class ItemBuilder {
 	/** An unnamed glass pane used to fill empty slots. */
 	public static ItemStack filler(Item pane) {
 		ItemStack s = new ItemStack(pane);
-		s.set(DataComponents.TOOLTIP_DISPLAY, new TooltipDisplay(true, TooltipDisplay.DEFAULT.hiddenComponents()));
+		s.set(DataComponents.TOOLTIP_DISPLAY, new TooltipDisplay(TooltipDisplay.DEFAULT.splitLines(), true, TooltipDisplay.DEFAULT.hiddenComponents()));
 		return mark(s);
 	}
 

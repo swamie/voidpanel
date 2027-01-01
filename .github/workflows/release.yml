@@ -1,0 +1,43 @@
+name: Release
+
+# Builds the mod jar and publishes it as a GitHub release.
+# Runs on every push to main and releases the version in gradle.properties
+# if that version has no release yet. Can also be run from the Actions tab
+# or by pushing a tag like v1.0.0.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Build
+        run: ./gradlew build
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(grep '^version=' gradle.properties | cut -d= -f2)"
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists, nothing to do."
+            exit 0
+          fi
+          gh release create "$tag" build/libs/voidpanel-*.jar \
+            --target "$GITHUB_SHA" \
+            --title "VoidPanel ${tag#v}" \
+            --generate-notes
